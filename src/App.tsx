@@ -48,18 +48,36 @@ export default function App(){
     else{setMe(null);setDevice(null);setChats([]);setActive(null);setMessages([]);}
   },[session?.user.id]);
   async function bootstrap(){
-    if(!session?.user)return;
-    try{
-      const local=await ensureLocalDevice(session.user.id);setDevice(local);
-      const u=session.user, fallback=(u.email||'user').split('@')[0];
-      await supabase.from('nexo_profiles').upsert({
-        id:u.id,display_name:(u.user_metadata?.display_name as string)||fallback,
-        username:(u.user_metadata?.username as string)||null
-      },{onConflict:'id'});
-      const {data}=await supabase.from('nexo_profiles').select('*').eq('id',u.id).maybeSingle();
-      setMe(data as Profile|null);await loadChats();
-    }catch(e){setError(err(e));}
-  }
+    const u = session.user;
+const fallback = (u.email || 'user').split('@')[0];
+
+const { data: existing, error: profileReadError } =
+  await supabase.from('nexo_profiles')
+    .select('*')
+    .eq('id', u.id)
+    .maybeSingle();
+
+if (profileReadError) throw new Error(profileReadError.message);
+
+let profile = existing;
+
+if (!profile) {
+  const { data: created, error: createError } =
+    await supabase.from('nexo_profiles')
+      .insert({
+        id: u.id,
+        display_name: (u.user_metadata?.display_name as string) || fallback,
+        username: (u.user_metadata?.username as string) || null
+      })
+      .select('*')
+      .single();
+
+  if (createError) throw new Error(createError.message);
+  profile = created;
+}
+
+setMe(profile as Profile | null);
+await loadChats();
   async function loadChats(){
     if(!session?.user)return;setLoading(true);
     const {data:members,error:mErr}=await supabase.from('nexo_members').select('conversation_id').eq('user_id',session.user.id);
