@@ -1,60 +1,39 @@
 import { supabase } from './supabase';
-
 const VAPID_PUBLIC_KEY = import.meta.env.VITE_VAPID_PUBLIC_KEY as string | undefined;
-
-function base64UrlToUint8Array(value: string) {
-  const padding = '='.repeat((4 - (value.length % 4)) % 4);
-  const base64 = (value + padding).replace(/-/g, '+').replace(/_/g, '/');
-  const raw = atob(base64);
-  return Uint8Array.from([...raw].map(char => char.charCodeAt(0)));
+function base64UrlToUint8Array(value:string) {
+  const padding='='.repeat((4-(value.length%4))%4);
+  const raw=atob((value+padding).replace(/-/g,'+').replace(/_/g,'/'));
+  return Uint8Array.from([...raw].map(c=>c.charCodeAt(0)));
 }
-
 export function pushSupported() {
-  return typeof window !== 'undefined'
-    && 'serviceWorker' in navigator
-    && 'PushManager' in window
-    && 'Notification' in window;
+  return typeof window!=='undefined' && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 }
-
 export async function getPushEnabled() {
-  if (!pushSupported()) return false;
-  const registration = await navigator.serviceWorker.getRegistration('/');
-  return Boolean(await registration?.pushManager.getSubscription());
+  if(!pushSupported()) return false;
+  const reg=await navigator.serviceWorker.getRegistration('/');
+  return Boolean(await reg?.pushManager.getSubscription());
 }
-
-export async function enablePush(userId: string) {
-  if (!pushSupported()) throw new Error('Этот браузер не поддерживает push-уведомления. На iPhone добавьте NEXO на экран «Домой» и откройте приложение оттуда.');
-  if (!VAPID_PUBLIC_KEY) throw new Error('Не настроен публичный ключ push-уведомлений.');
-  const permission = await Notification.requestPermission();
-  if (permission !== 'granted') throw new Error('Разрешение на уведомления не выдано.');
-
-  const registration = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+export async function enablePush(userId:string) {
+  if(!pushSupported()) throw new Error('На iPhone добавьте NEXO на экран «Домой» и откройте приложение оттуда.');
+  if(!VAPID_PUBLIC_KEY) throw new Error('Не настроен публичный VAPID-ключ.');
+  const permission=await Notification.requestPermission();
+  if(permission!=='granted') throw new Error('Разрешение на уведомления не выдано.');
+  const reg=await navigator.serviceWorker.register('/sw.js',{scope:'/'});
   await navigator.serviceWorker.ready;
-  let subscription = await registration.pushManager.getSubscription();
-  if (!subscription) {
-    subscription = await registration.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: base64UrlToUint8Array(VAPID_PUBLIC_KEY),
-    });
-  }
-  const json = subscription.toJSON();
-  const { error } = await supabase.from('nexo_push_subscriptions').upsert({
-    user_id: userId,
-    endpoint: subscription.endpoint,
-    subscription: json,
-    updated_at: new Date().toISOString(),
-  }, { onConflict: 'endpoint' });
-  if (error) throw new Error(`Не удалось сохранить устройство: ${error.message}`);
+  let sub=await reg.pushManager.getSubscription();
+  if(!sub) sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:base64UrlToUint8Array(VAPID_PUBLIC_KEY)});
+  const {error}=await supabase.from('nexo_push_subscriptions').upsert({
+    user_id:userId,endpoint:sub.endpoint,subscription:sub.toJSON(),updated_at:new Date().toISOString()
+  },{onConflict:'endpoint'});
+  if(error) throw new Error(error.message);
   return true;
 }
-
-export async function disablePush(userId: string) {
-  if (!pushSupported()) return;
-  const registration = await navigator.serviceWorker.getRegistration('/');
-  const subscription = await registration?.pushManager.getSubscription();
-  if (!subscription) return;
-  const { error } = await supabase.from('nexo_push_subscriptions').delete()
-    .eq('user_id', userId).eq('endpoint', subscription.endpoint);
-  if (error) throw new Error(`Не удалось отключить уведомления: ${error.message}`);
-  await subscription.unsubscribe();
+export async function disablePush(userId:string) {
+  if(!pushSupported()) return;
+  const reg=await navigator.serviceWorker.getRegistration('/');
+  const sub=await reg?.pushManager.getSubscription();
+  if(!sub) return;
+  const {error}=await supabase.from('nexo_push_subscriptions').delete().eq('user_id',userId).eq('endpoint',sub.endpoint);
+  if(error) throw new Error(error.message);
+  await sub.unsubscribe();
 }
