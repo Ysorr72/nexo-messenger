@@ -141,7 +141,13 @@ export default function App(){
       if(e2)throw new Error(e2.message);
       setMessages(prev=>prev.some(m=>m.id===data.id)?prev:[...prev,{...(data as Msg),displayBody:plain,isEncrypted:true,profile:me||undefined}]);
       await supabase.from('nexo_conversations').update({updated_at:new Date().toISOString()}).eq('id',active.id);
-      void supabase.functions.invoke('nexo-push',{body:{message_id:data.id}});
+      const {error:pushError}=await supabase.functions.invoke(
+  'nexo-push',
+  {body:{message_id:data.id}}
+);
+if(pushError) {
+  setError('Сообщение отправлено, но уведомление не отправлено: '+pushError.message);
+}
       void loadChats();
     }catch(ex){setDraft(plain);setError(err(ex));}
     finally{setSending(false);input.current?.focus();}
