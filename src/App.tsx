@@ -22,7 +22,7 @@ type SpeechRecognitionConstructorLike=new()=>SpeechRecognitionLike;
 const parseVoice=(value?:string):VoicePayload|null=>{
   if(!value)return null;
   try{const data=JSON.parse(value) as Partial<VoicePayload>;
-    return data.type==='nexo-voice-v1'&&typeof data.audio==='string'&&typeof data.transcript==='string'&&/^audio\\/(webm|ogg|mp4|mpeg|wav)(;codecs=[a-z0-9.-]+)?$/i.test(data.mimeType||'')
+    return data.type==='nexo-voice-v1'&&typeof data.audio==='string'&&data.audio.length<=900_000&&typeof data.transcript==='string'&&data.transcript.length<=6000&&/^audio\/(webm|ogg|mp4|mpeg|wav)(;codecs=[a-z0-9.-]+)?$/i.test(data.mimeType||'')
       ?data as VoicePayload:null;
   }catch{return null;}
 };
@@ -61,6 +61,7 @@ export default function App(){
   const recognitionRef=useRef<SpeechRecognitionLike|null>(null),voiceChunks=useRef<BlobPart[]>([]),voiceTranscriptRef=useRef('');
   const voiceInterval=useRef<number|null>(null),voiceStartedAt=useRef(0);
 
+  useEffect(()=>()=>{if(voiceInterval.current!==null)window.clearInterval(voiceInterval.current);try{recognitionRef.current?.stop();}catch{/* Ignore cleanup races. */}if(recorderRef.current){recorderRef.current.onstop=null;if(recorderRef.current.state==='recording')recorderRef.current.stop();}streamRef.current?.getTracks().forEach(track=>track.stop());},[]);
   useEffect(()=>{
     void (async()=>{try{
       const response=await fetch('/nexo-signature.mp3.b64');if(!response.ok)return;
@@ -243,7 +244,7 @@ export default function App(){
           const recognition=new Recognition();recognition.lang='ru-RU';recognition.continuous=true;recognition.interimResults=true;
           recognition.onresult=event=>{
             const text=Array.from(event.results).map(result=>result[0]?.transcript||'').join(' ').trim();
-            voiceTranscriptRef.current=text;setVoiceTranscript(text);
+            voiceTranscriptRef.current=text.slice(0,6000);setVoiceTranscript(text.slice(0,6000));
           };
           recognition.onerror=()=>{};recognitionRef.current=recognition;recognition.start();
         }catch{recognitionRef.current=null;}
