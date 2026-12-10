@@ -7,29 +7,31 @@ import {
   ImagePlus, Pencil, MessageCircle, UserPlus, Mic, Square
 } from 'lucide-react';
 import { supabase } from './supabase';
-import { decryptMessage, encryptMessage, ensureLocalDevice } from './e2ee';
+import { decryptMessage, encryptMessage, encryptVoiceBlob, decryptVoiceBlob, ensureLocalDevice } from './e2ee';
 import type { LocalDevice, PublicDevice } from './e2ee';
 import { disablePush, enablePush, getPushEnabled, pushSupported } from './push';
 
 type Profile={id:string;username:string|null;display_name:string|null;avatar_url:string|null;about?:string};
 type Chat={id:string;kind:'direct'|'group';title:string|null;updated_at:string;peer?:Profile;members?:Profile[];last?:{body:string|null;encrypted_payload?:string|null;created_at:string;sender_id:string}};
 type Msg={id:string;conversation_id:string;sender_id:string;body:string|null;encrypted_payload?:string|null;encryption_version?:number|null;sender_device_id?:string|null;created_at:string;profile?:Profile;displayBody?:string;isEncrypted?:boolean};
-type VoicePayload={type:'nexo-voice-v1';mimeType:string;audio:string;transcript:string};
+type VoicePayload={type:'nexo-voice-v1';mimeType:string;storagePath?:string;key?:string;iv?:string;audio?:string;transcript:string;duration?:number};
 type SpeechResultLike=ArrayLike<{transcript:string}>&{isFinal:boolean};
 type SpeechRecognitionEventLike={resultIndex:number;results:ArrayLike<SpeechResultLike>};
 type SpeechRecognitionLike={lang:string;continuous:boolean;interimResults:boolean;onresult:((event:SpeechRecognitionEventLike)=>void)|null;onerror:(()=>void)|null;onend:(()=>void)|null;start:()=>void;stop:()=>void};
 type SpeechRecognitionConstructorLike=new()=>SpeechRecognitionLike;
 const parseVoice=(value?:string):VoicePayload|null=>{
   if(!value)return null;
-  try{const data=JSON.parse(value) as Partial<VoicePayload>;
-    return data.type==='nexo-voice-v1'&&typeof data.audio==='string'&&data.audio.length<=900_000&&typeof data.transcript==='string'&&data.transcript.length<=6000&&/^audio\/(webm|ogg|mp4|mpeg|wav)(;codecs=[a-z0-9.-]+)?$/i.test(data.mimeType||'')
+  try{
+    const data=JSON.parse(value) as Partial<VoicePayload>;
+    const safeMime=/^audio\/(webm|ogg|mp4|mpeg|wav)(;codecs=[a-z0-9.-]+)?$/i.test(data.mimeType||'');
+    const legacyAudio=typeof data.audio==='string'&&data.audio.length>0&&data.audio.length<=900_000;
+    const safePath=/^[0-9a-f-]{36}\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.bin$/i.test(data.storagePath||'');
+    const safeKey=/^[A-Za-z0-9+/]{43}=$/.test(data.key||'');
+    const safeIv=/^[A-Za-z0-9+/]{16}$/.test(data.iv||'');
+    const safeDuration=data.duration===undefined||(typeof data.duration==='number'&&Number.isInteger(data.duration)&&data.duration>0&&data.duration<=15);
+    return data.type==='nexo-voice-v1'&&safeMime&&typeof data.transcript==='string'&&data.transcript.length<=6000&&safeDuration&&(legacyAudio||(safePath&&safeKey&&safeIv))
       ?data as VoicePayload:null;
   }catch{return null;}
-};
-const encodeBase64=async(blob:Blob)=>{
-  const bytes=new Uint8Array(await blob.arrayBuffer());let binary='';
-  for(let offset=0;offset<bytes.length;offset+=0x8000)binary+=String.fromCharCode(...bytes.subarray(offset,offset+0x8000));
-  return btoa(binary);
 };
 const initials=(s:string)=>s.trim().split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase()||'N';
 const clock=(s:string)=>new Date(s).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
@@ -38,6 +40,34 @@ const err=(e:unknown)=>e instanceof Error?e.message:'Произошла ошиб
 function Avatar({profile,size='normal'}:{profile?:Profile|null;size?:'normal'|'small'}) {
   const name=profile?.display_name||profile?.username||'NEXO';
   return <div className={`avatar ${size==='small'?'small':''}`}>{profile?.avatar_url?<img src={profile.avatar_url} alt="" />:initials(name)}</div>;
+}
+
+function VoiceNote({voice,conversationId,messageId}:{voice:VoicePayload;conversationId:string;messageId:string}) {
+  const [audioUrl,setAudioUrl]=useState('');
+  const [loading,setLoading]=useState(false);
+  const [loadError,setLoadError]=useState('');
+  useEffect(()=>()=>{if(audioUrl)URL.revokeObjectURL(audioUrl);},[audioUrl]);
+  async function loadAudio(){
+    if(audioUrl||loading)return;
+    setLoading(true);setLoadError('');
+    try{
+      if(!voice.storagePath||!voice.key||!voice.iv)throw new Error('В сообщении нет ключа зашифрованного аудио.');
+      const {data,error}=await supabase.storage.from('nexo-voice').download(voice.storagePath);
+      if(error)throw new Error(error.message);
+      if(!data)throw new Error('Файл голосового сообщения не найден.');
+      const clear=await decryptVoiceBlob(data,voice.key,voice.iv,voice.mimeType,`NEXO-VOICE-1|${conversationId}|${messageId}`);
+      setAudioUrl(URL.createObjectURL(clear));
+    }catch(ex){setLoadError(err(ex));}
+    finally{setLoading(false);}
+  }
+  return <div className="voice-note">
+    {voice.audio?<audio controls preload="none" src={`data:${voice.mimeType};base64,${voice.audio}`} aria-label="Голосовое сообщение"/>:
+      audioUrl?<audio controls preload="none" src={audioUrl} aria-label="Голосовое сообщение"/>:
+      <button type="button" className="voice-load" onClick={()=>void loadAudio()} disabled={loading}>{loading?<LoaderCircle className="spin"/>:<Mic/>}{loading?'Загрузка и расшифровка…':loadError?'Повторить загрузку':`Прослушать · 0:${String(voice.duration||0).padStart(2,'0')}`}</button>}
+    {voice.transcript&&<p>{voice.transcript}</p>}
+    {loadError&&<small role="status">{loadError}</small>}
+    <small>Голосовое · E2EE · расшифровка браузером</small>
+  </div>;
 }
 
 export default function App(){
@@ -91,7 +121,7 @@ export default function App(){
     return()=>subscription.unsubscribe();
   },[]);
   useEffect(()=>{
-    if(session?.user){void bootstrap();void getPushEnabled().then(setPushEnabled).catch(()=>setPushEnabled(false));}
+    if(session?.user){void bootstrap();void getPushEnabled(session.user.id).then(setPushEnabled).catch(()=>setPushEnabled(false));}
     else{setMe(null);setDevice(null);setChats([]);setActive(null);setMessages([]);}
   },[session?.user.id]);
   useEffect(()=>{if(!session?.user)return;
@@ -105,11 +135,22 @@ export default function App(){
     try{
       const local=await ensureLocalDevice(session.user.id);setDevice(local);
       const u=session.user, fallback=(u.email||'user').split('@')[0];
-      await supabase.from('nexo_profiles').upsert({
-        id:u.id,display_name:(u.user_metadata?.display_name as string)||fallback,
-        username:(u.user_metadata?.username as string)||null
-      },{onConflict:'id'});
-      const {data}=await supabase.from('nexo_profiles').select('*').eq('id',u.id).maybeSingle();
+      const {data:existingProfile,error:profileLookupError}=await supabase.from('nexo_profiles').select('id').eq('id',u.id).maybeSingle();
+      if(profileLookupError)throw new Error(profileLookupError.message);
+      if(!existingProfile){
+        const {error:insertError}=await supabase.from('nexo_profiles').insert({
+          id:u.id,display_name:(u.user_metadata?.display_name as string)||fallback,
+          username:(u.user_metadata?.username as string)||null
+        });
+        if(insertError){
+          if(insertError.code!=='23505')throw new Error(insertError.message);
+          const {data:createdByAnotherTab,error:verifyError}=await supabase.from('nexo_profiles').select('id').eq('id',u.id).maybeSingle();
+          if(verifyError)throw new Error(verifyError.message);
+          if(!createdByAnotherTab)throw new Error('Этот никнейм уже занят. Выберите другой в настройках профиля.');
+        }
+      }
+      const {data,error:profileError}=await supabase.from('nexo_profiles').select('*').eq('id',u.id).maybeSingle();
+      if(profileError)throw new Error(profileError.message);
       setMe(data as Profile|null);await loadChats();
     }catch(e){setError(err(e));}
   }
@@ -173,22 +214,13 @@ export default function App(){
   useEffect(()=>{
     if(!session?.user)return;
     const channel=supabase.channel(`nexo-list-${session.user.id}`)
-      .on('postgres_changes',{event:'INSERT',schema:'public',table:'nexo_messages'},async payload=>{
-        void loadChats();
-        const row=payload.new as Msg;
-        if(row.sender_id===session.user.id||!pushEnabled||Notification.permission!=='granted')return;
-        if(active?.id===row.conversation_id&&document.visibilityState==='visible')return;
-        const [message]=await decryptRows([row],row.conversation_id);
-        const chat=chats.find(c=>c.id===row.conversation_id);
-        let sender:string=message.profile?.display_name||'Новое сообщение';
-        if(sender==='Новое сообщение'){const {data}=await supabase.from('nexo_profiles').select('display_name').eq('id',row.sender_id).maybeSingle();sender=data?.display_name||sender;}
-        const notification=new Notification(chat?.kind==='group'?(chat.title||'NEXO'):sender,{body:chat?.kind==='group'?`${sender}: новое зашифрованное сообщение`:'Новое зашифрованное сообщение',icon:'/icon.svg',tag:`nexo-${row.conversation_id}`});
-        notification.onclick=()=>{window.focus();if(chat)void openChat(chat);notification.close();};
-      })
+      .on('postgres_changes',{event:'INSERT',schema:'public',table:'nexo_messages'},()=>{void loadChats();})
       .on('postgres_changes',{event:'*',schema:'public',table:'nexo_conversations'},()=>{void loadChats();})
-      .subscribe();
+      .subscribe(status=>{
+        if(status==='CHANNEL_ERROR'||status==='TIMED_OUT')setError('Realtime Supabase не подключён. Проверьте публикацию nexo_messages и nexo_conversations.');
+      });
     return()=>{void supabase.removeChannel(channel);};
-  },[session?.user.id,pushEnabled,active?.id,device?.id,chats]);
+  },[session?.user.id]);
   useEffect(()=>{
     if(!session?.user||!chats.length)return;
     const conversationId=new URLSearchParams(window.location.search).get('conversation');
@@ -196,6 +228,13 @@ export default function App(){
     if(chat){void openChat(chat);window.history.replaceState({},'',window.location.pathname);}
   },[session?.user.id,chats]);
 
+  async function dispatchPush(messageId:string){
+    try{
+      const {data,error}=await supabase.functions.invoke('nexo-push',{body:{message_id:messageId}});
+      if(error)setError(`Сообщение доставлено, но push не отправлен: ${error.message}`);
+      else if(data&&Number(data.sent)===0)console.info('NEXO push: нет активных подписок у участников.');
+    }catch(ex){setError(`Сообщение доставлено, но push сервер недоступен: ${err(ex)}`);}
+  }
   async function send(e:FormEvent){
     e.preventDefault();if(!draft.trim()||!active||!session?.user||!device)return;
     setSending(true);const plain=draft.trim();setDraft('');
@@ -210,29 +249,29 @@ export default function App(){
       }).select('*').single();
       if(e2)throw new Error(e2.message);
       setMessages(prev=>prev.some(m=>m.id===data.id)?prev:[...prev,{...(data as Msg),displayBody:plain,isEncrypted:true,profile:me||undefined}]);
-      await supabase.from('nexo_conversations').update({updated_at:new Date().toISOString()}).eq('id',active.id);
-      void supabase.functions.invoke('nexo-push',{body:{message_id:data.id}}).then(({error:pushError})=>{
-        if(pushError) setError('Сообщение отправлено, но push не доставлен. Проверьте функцию nexo-push и VAPID-настройки Supabase.');
-      });
+      const {error:updateError}=await supabase.from('nexo_conversations').update({updated_at:new Date().toISOString()}).eq('id',active.id);
+      if(updateError)console.warn('NEXO: сообщение отправлено, но список бесед не обновлён.',updateError.message);
+      void dispatchPush(data.id);
       void loadChats();
     }catch(ex){setDraft(plain);setError(err(ex));}
     finally{setSending(false);input.current?.focus();}
   }
   async function startVoiceRecording(){
     if(!active||!session?.user||!device)return;
-    if(!navigator.mediaDevices?.getUserMedia||typeof MediaRecorder==='undefined'){setError('Этот браузер не поддерживает запись голосовых сообщений.');return;}
+    if(!navigator.mediaDevices?.getUserMedia||typeof MediaRecorder==='undefined'){setError('Браузер не поддерживает запись голосовых. Откройте NEXO по HTTPS и разрешите доступ к микрофону.');return;}
     try{
-      const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
+      const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,channelCount:1}});
       streamRef.current=stream;voiceChunks.current=[];voiceTranscriptRef.current='';setVoiceTranscript('');setVoiceSeconds(0);
-      const mimeType=MediaRecorder.isTypeSupported('audio/webm;codecs=opus')?'audio/webm;codecs=opus':'';
-      const recorder=new MediaRecorder(stream,mimeType?{mimeType}:undefined);recorderRef.current=recorder;
+      const mimeType=['audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/mp4'].find(type=>MediaRecorder.isTypeSupported(type));
+      const recorder=new MediaRecorder(stream,{...(mimeType?{mimeType}:{}),audioBitsPerSecond:24000});recorderRef.current=recorder;
       recorder.ondataavailable=event=>{if(event.data.size)voiceChunks.current.push(event.data);};
       recorder.onstop=()=>{
         const blob=new Blob(voiceChunks.current,{type:recorder.mimeType||'audio/webm'});
         stream.getTracks().forEach(track=>track.stop());streamRef.current=null;recorderRef.current=null;
-        if(blob.size)void sendVoiceMessage(blob,voiceTranscriptRef.current.trim());
+        if(blob.size)void sendVoiceMessage(blob,voiceTranscriptRef.current.trim(),active);
+        else setError('Запись пустая. Удерживайте кнопку, пока говорите.');
       };
-      recorder.start(500);setVoiceRecording(true);voiceStartedAt.current=Date.now();
+      recorder.start(250);voiceStartedAt.current=Date.now();setVoiceRecording(true);
       voiceInterval.current=window.setInterval(()=>{
         const elapsed=Math.floor((Date.now()-voiceStartedAt.current)/1000);setVoiceSeconds(elapsed);
         if(elapsed>=15)stopVoiceRecording();
@@ -243,13 +282,15 @@ export default function App(){
         try{
           const recognition=new Recognition();recognition.lang='ru-RU';recognition.continuous=true;recognition.interimResults=true;
           recognition.onresult=event=>{
-            const text=Array.from(event.results).map(result=>result[0]?.transcript||'').join(' ').trim();
-            voiceTranscriptRef.current=text.slice(0,6000);setVoiceTranscript(text.slice(0,6000));
+            const text=Array.from(event.results).map(result=>result[0]?.transcript||'').join(' ').trim().slice(0,6000);
+            voiceTranscriptRef.current=text;setVoiceTranscript(text);
           };
-          recognition.onerror=()=>{};recognitionRef.current=recognition;recognition.start();
+          recognition.onerror=()=>{recognitionRef.current=null;};
+          recognition.onend=()=>{recognitionRef.current=null;};
+          recognitionRef.current=recognition;recognition.start();
         }catch{recognitionRef.current=null;}
       }
-    }catch(ex){streamRef.current?.getTracks().forEach(track=>track.stop());streamRef.current=null;setError(err(ex));}
+    }catch(ex){streamRef.current?.getTracks().forEach(track=>track.stop());streamRef.current=null;setVoiceRecording(false);setError(err(ex));}
   }
   function stopVoiceRecording(){
     if(voiceInterval.current!==null){window.clearInterval(voiceInterval.current);voiceInterval.current=null;}
@@ -257,34 +298,43 @@ export default function App(){
     recognitionRef.current=null;setVoiceRecording(false);
     if(recorderRef.current?.state==='recording')recorderRef.current.stop();
   }
-  async function sendVoiceMessage(blob:Blob,transcript:string){
-    if(!active||!session?.user||!device)return;
+  async function sendVoiceMessage(blob:Blob,transcript:string,chat:Chat|null){
+    if(!chat||!session?.user||!device)return;
+    if(blob.size>2*1024*1024){setError('Голосовое длиннее лимита 2 МБ. Запишите фрагмент короче.');return;}
     setSending(true);
+    let uploadedPath:string|undefined;
     try{
-      const audio=await encodeBase64(blob);
-      const payload:VoicePayload={type:'nexo-voice-v1',mimeType:blob.type||'audio/webm',audio,transcript};
-      const {data:members,error:mErr}=await supabase.from('nexo_members').select('user_id').eq('conversation_id',active.id);
+      const {data:members,error:mErr}=await supabase.from('nexo_members').select('user_id').eq('conversation_id',chat.id);
       if(mErr)throw new Error(mErr.message);
       const id=crypto.randomUUID(),participants=(members||[]).map(m=>m.user_id as string);
-      const encrypted=await encryptMessage(JSON.stringify(payload),active.id,id,device,participants);
+      const aad=`NEXO-VOICE-1|${chat.id}|${id}`;
+      const encryptedAudio=await encryptVoiceBlob(blob,aad);
+      const storagePath=`${session.user.id}/${chat.id}/${id}.bin`;
+      const {error:uploadError}=await supabase.storage.from('nexo-voice').upload(storagePath,encryptedAudio.ciphertext,{contentType:'application/octet-stream',upsert:false});
+      if(uploadError)throw new Error(`Хранилище голосовых не настроено. Примените миграцию 202612110001_nexo_voice_push.sql: ${uploadError.message}`);
+      uploadedPath=storagePath;
+      const payload:VoicePayload={type:'nexo-voice-v1',mimeType:blob.type||'audio/webm',storagePath,key:encryptedAudio.key,iv:encryptedAudio.iv,transcript:transcript.slice(0,6000),duration:Math.max(1,Math.min(15,Math.round((Date.now()-voiceStartedAt.current)/1000)))};
+      const encrypted=await encryptMessage(JSON.stringify(payload),chat.id,id,device,participants);
       const encryptedPayload=JSON.stringify(encrypted);
-      if(new TextEncoder().encode(encryptedPayload).length>800_000)throw new Error('Голосовое сообщение слишком большое для этой группы. Запишите короткий фрагмент.');
       const {data,error:e2}=await supabase.from('nexo_messages').insert({
-        id,conversation_id:active.id,sender_id:session.user.id,body:null,
+        id,conversation_id:chat.id,sender_id:session.user.id,body:null,
         encrypted_payload:encryptedPayload,encryption_version:1,sender_device_id:device.id
       }).select('*').single();
       if(e2)throw new Error(e2.message);
       setMessages(prev=>prev.some(m=>m.id===data.id)?prev:[...prev,{...(data as Msg),displayBody:JSON.stringify(payload),isEncrypted:true,profile:me||undefined}]);
-      await supabase.from('nexo_conversations').update({updated_at:new Date().toISOString()}).eq('id',active.id);
-      void supabase.functions.invoke('nexo-push',{body:{message_id:data.id}});
+      const {error:updateError}=await supabase.from('nexo_conversations').update({updated_at:new Date().toISOString()}).eq('id',chat.id);
+      if(updateError)console.warn('NEXO: голосовое отправлено, но список бесед не обновлён.',updateError.message);
+      void dispatchPush(data.id);
       void loadChats();
-    }catch(ex){setError(err(ex));}
-    finally{setSending(false);}
+    }catch(ex){
+      if(uploadedPath)await supabase.storage.from('nexo-voice').remove([uploadedPath]);
+      setError(err(ex));
+    }finally{setSending(false);}
   }
   async function searchPeople(value:string){
     setQuery(value);
-    if(value.trim().length<2||!session?.user){setPeople([]);return;}
-    const term=value.trim().replace(/[,%()]/g,'');
+    const term=value.trim().replace(/^@/,'').replace(/[,()%*\\]/g,'').trim();
+    if(term.length<2||!session?.user){setPeople([]);return;}
     const {data,error:e}=await supabase.from('nexo_profiles').select('*')
       .or(`display_name.ilike.%${term}%,username.ilike.%${term}%`).neq('id',session.user.id).limit(30);
     if(e){setError(e.message);return;}setPeople((data||[]) as Profile[]);
@@ -409,7 +459,7 @@ export default function App(){
           {!own&&<Avatar profile={m.profile} size="small"/>}
           <div className="bubble">{!own&&active.kind==='group'&&<b className="sender-name">{m.profile?.display_name||'Участник'}</b>}
             {(()=>{const voice=parseVoice(m.displayBody??m.body??'');return voice
-              ?<div className="voice-note"><audio controls preload="none" src={`data:${voice.mimeType};base64,${voice.audio}`}/><p>{voice.transcript||'Расшифровка не получена. Прослушайте сообщение.'}</p><small>Голосовое · E2EE</small></div>
+              ?<VoiceNote key={m.id} voice={voice} conversationId={m.conversation_id} messageId={m.id}/>
               :<div className="bubble-text">{m.displayBody??m.body??'Зашифрованное сообщение'}</div>;})()}
             <div className="bubble-meta">{m.isEncrypted&&<Lock/>}<span>{clock(m.created_at)}</span>{own&&<CheckCheck/>}</div></div>
         </div>;})}
@@ -417,7 +467,7 @@ export default function App(){
         <div ref={bottom}/></div>
       <form className="composer" onSubmit={send}>
         <button type="button" className={`voice-btn ${voiceRecording?'recording':''}`} onClick={()=>voiceRecording?stopVoiceRecording():void startVoiceRecording()}
-          disabled={!device||sending} aria-label={voiceRecording?'Завершить запись':'Записать голосовое сообщение'} title={voiceRecording?'Завершить запись':'Голосовое · расшифровка через браузер · до 15 секунд'}>
+          disabled={!device||sending} aria-label={voiceRecording?'Завершить запись':'Записать голосовое сообщение'} title={voiceRecording?'Завершить запись':'Голосовое до 15 секунд · расшифровка зависит от браузера и может обрабатываться его сервисом'}>
           {voiceRecording?<Square/>:<Mic/>}
         </button>
         {voiceRecording&&<span className="voice-timer" aria-live="polite">00:{String(voiceSeconds).padStart(2,'0')}</span>}
