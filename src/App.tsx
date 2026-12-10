@@ -25,27 +25,60 @@ function Avatar({profile,size='normal'}:{profile?:Profile|null;size?:'normal'|'s
 
 export default function App(){
   const [session,setSession]=useState<Session|null>(null),[checking,setChecking]=useState(true);
+  const [startupIntro,setStartupIntro]=useState(false);
   const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[display,setDisplay]=useState('');
   const [register,setRegister]=useState(false),[authBusy,setAuthBusy]=useState(false),[authError,setAuthError]=useState('');
   const [me,setMe]=useState<Profile|null>(null),[device,setDevice]=useState<LocalDevice|null>(null);
   const [chats,setChats]=useState<Chat[]>([]),[active,setActive]=useState<Chat|null>(null),[messages,setMessages]=useState<Msg[]>([]);
   const [draft,setDraft]=useState(''),[query,setQuery]=useState(''),[people,setPeople]=useState<Profile[]>([]);
   const [selected,setSelected]=useState<string[]>([]),[groupTitle,setGroupTitle]=useState('');
+  const [creatingGroup,setCreatingGroup]=useState(false);
   const [showPeople,setShowPeople]=useState(false),[showGroup,setShowGroup]=useState(false),[showProfile,setShowProfile]=useState(false);
   const [profileName,setProfileName]=useState(''),[profileUsername,setProfileUsername]=useState(''),[profileAbout,setProfileAbout]=useState('');
   const [avatarFile,setAvatarFile]=useState<File|null>(null),[savingProfile,setSavingProfile]=useState(false);
   const [loading,setLoading]=useState(false),[sending,setSending]=useState(false),[mobileChat,setMobileChat]=useState(false);
   const [dark,setDark]=useState(false),[error,setError]=useState(''),[pushEnabled,setPushEnabled]=useState(false),[pushBusy,setPushBusy]=useState(false);
-  const bottom=useRef<HTMLDivElement>(null),input=useRef<HTMLInputElement>(null);
+  const bottom=useRef<HTMLDivElement>(null),input=useRef<HTMLInputElement>(null),audioContext=useRef<AudioContext|null>(null);
+
+  function primeStartupAudio(){
+    try{
+      const AudioContextClass=window.AudioContext;
+      if(!AudioContextClass)return;
+      audioContext.current??=new AudioContextClass();
+      void audioContext.current.resume();
+    }catch{/* Audio is an enhancement; login must work without it. */}
+  }
+  function playStartupSound(){
+    try{
+      const context=audioContext.current;if(!context)return;
+      void context.resume();
+      const start=context.currentTime+.04;
+      [[523.25,0],[659.25,.13],[783.99,.27]].forEach(([frequency,offset])=>{
+        const oscillator=context.createOscillator(),gain=context.createGain();
+        oscillator.type='sine';oscillator.frequency.value=frequency;
+        gain.gain.setValueAtTime(.0001,start+offset);gain.gain.exponentialRampToValueAtTime(.075,start+offset+.035);
+        gain.gain.exponentialRampToValueAtTime(.0001,start+offset+.42);
+        oscillator.connect(gain);gain.connect(context.destination);
+        oscillator.start(start+offset);oscillator.stop(start+offset+.45);
+      });
+    }catch{/* Some browsers block audio until a user gesture. */}
+  }
+  function showStartup(){setStartupIntro(true);window.setTimeout(()=>setStartupIntro(false),1350);}
 
   useEffect(()=>{
-    supabase.auth.getSession().then(({data})=>{setSession(data.session);setChecking(false);});
-    const {data:{subscription}}=supabase.auth.onAuthStateChange((_event,next)=>{setSession(next);setChecking(false);});
+    supabase.auth.getSession().then(({data})=>{setSession(data.session);if(data.session)showStartup();setChecking(false);});
+    const {data:{subscription}}=supabase.auth.onAuthStateChange((event,next)=>{setSession(next);if(event==='SIGNED_IN')showStartup();setChecking(false);});
     return()=>subscription.unsubscribe();
   },[]);
   useEffect(()=>{
     if(session?.user){void bootstrap();void getPushEnabled().then(setPushEnabled).catch(()=>setPushEnabled(false));}
     else{setMe(null);setDevice(null);setChats([]);setActive(null);setMessages([]);}
+  },[session?.user.id]);
+  useEffect(()=>{if(!session?.user)return;
+    const channel=supabase.channel(`nexo-members-${session.user.id}`)
+      .on('postgres_changes',{event:'*',schema:'public',table:'nexo_members',filter:`user_id=eq.${session.user.id}`},()=>{void loadChats();})
+      .subscribe();
+    return()=>{void supabase.removeChannel(channel);};
   },[session?.user.id]);
   async function bootstrap(){
     if(!session?.user)return;
@@ -120,11 +153,28 @@ export default function App(){
   useEffect(()=>{
     if(!session?.user)return;
     const channel=supabase.channel(`nexo-list-${session.user.id}`)
-      .on('postgres_changes',{event:'*',schema:'public',table:'nexo_messages'},()=>{void loadChats();})
+      .on('postgres_changes',{event:'INSERT',schema:'public',table:'nexo_messages'},async payload=>{
+        void loadChats();
+        const row=payload.new as Msg;
+        if(row.sender_id===session.user.id||!pushEnabled||Notification.permission!=='granted')return;
+        if(active?.id===row.conversation_id&&document.visibilityState==='visible')return;
+        const [message]=await decryptRows([row],row.conversation_id);
+        const chat=chats.find(c=>c.id===row.conversation_id);
+        let sender:string=message.profile?.display_name||'Новое сообщение';
+        if(sender==='Новое сообщение'){const {data}=await supabase.from('nexo_profiles').select('display_name').eq('id',row.sender_id).maybeSingle();sender=data?.display_name||sender;}
+        const notification=new Notification(chat?.kind==='group'?(chat.title||'NEXO'):sender,{body:chat?.kind==='group'?`${sender}: новое зашифрованное сообщение`:'Новое зашифрованное сообщение',icon:'/icon.svg',tag:`nexo-${row.conversation_id}`});
+        notification.onclick=()=>{window.focus();if(chat)void openChat(chat);notification.close();};
+      })
       .on('postgres_changes',{event:'*',schema:'public',table:'nexo_conversations'},()=>{void loadChats();})
       .subscribe();
     return()=>{void supabase.removeChannel(channel);};
-  },[session?.user.id]);
+  },[session?.user.id,pushEnabled,active?.id,device?.id,chats]);
+  useEffect(()=>{
+    if(!session?.user||!chats.length)return;
+    const conversationId=new URLSearchParams(window.location.search).get('conversation');
+    const chat=conversationId?chats.find(item=>item.id===conversationId):undefined;
+    if(chat){void openChat(chat);window.history.replaceState({},'',window.location.pathname);}
+  },[session?.user.id,chats]);
 
   async function send(e:FormEvent){
     e.preventDefault();if(!draft.trim()||!active||!session?.user||!device)return;
@@ -141,7 +191,9 @@ export default function App(){
       if(e2)throw new Error(e2.message);
       setMessages(prev=>prev.some(m=>m.id===data.id)?prev:[...prev,{...(data as Msg),displayBody:plain,isEncrypted:true,profile:me||undefined}]);
       await supabase.from('nexo_conversations').update({updated_at:new Date().toISOString()}).eq('id',active.id);
-      void supabase.functions.invoke('nexo-push',{body:{message_id:data.id}});
+      void supabase.functions.invoke('nexo-push',{body:{message_id:data.id}}).then(({error:pushError})=>{
+        if(pushError) setError('Сообщение отправлено, но push не доставлен. Проверьте функцию nexo-push и VAPID-настройки Supabase.');
+      });
       void loadChats();
     }catch(ex){setDraft(plain);setError(err(ex));}
     finally{setSending(false);input.current?.focus();}
@@ -162,20 +214,18 @@ export default function App(){
     await loadChats();await openChat(chat);
   }
   async function createGroup(e:FormEvent){
-    e.preventDefault();if(!session?.user||!groupTitle.trim()||selected.length<2)return;
+    e.preventDefault();if(!session?.user||!groupTitle.trim()||selected.length<1||creatingGroup)return;
+    setCreatingGroup(true);
     try{
-      const {data:conv,error:e1}=await supabase.from('nexo_conversations').insert({
-        kind:'group',title:groupTitle.trim(),created_by:session.user.id,encryption_mode:'e2ee_v1'
-      }).select('*').single();
-      if(e1)throw new Error(e1.message);
-      const ids=[session.user.id,...selected];
-      const {error:e2}=await supabase.from('nexo_members').insert(ids.map((user_id,i)=>({
-        conversation_id:conv.id,user_id,role:i===0?'owner':'member'
-      })));
+      const {data:conversationId,error:e1}=await supabase.rpc('nexo_create_group',{p_title:groupTitle.trim(),p_member_ids:selected});
+      if(e1)throw new Error(e1.message.includes('nexo_create_group')?'Примените миграцию supabase/migrations/202612100001_nexo_create_group.sql в Supabase.':e1.message);
+      const {data:conv,error:e2}=await supabase.from('nexo_conversations').select('*').eq('id',conversationId).single();
       if(e2)throw new Error(e2.message);
-      const chat:Chat={...conv,kind:'group',members:[...(me?[me]:[]),...people.filter(p=>selected.includes(p.id))]};
+      const {data:profiles}=await supabase.from('nexo_profiles').select('*').in('id',[session.user.id,...selected]);
+      const chat:Chat={...conv,kind:'group',members:(profiles||[]) as Profile[]};
       setGroupTitle('');setSelected([]);setShowGroup(false);await loadChats();await openChat(chat);
     }catch(ex){setError(err(ex));}
+    finally{setCreatingGroup(false);}
   }
   function openProfile(){
     setProfileName(me?.display_name||'');setProfileUsername(me?.username||'');
@@ -212,12 +262,13 @@ export default function App(){
     catch(ex){setError(err(ex));}finally{setPushBusy(false);}
   }
   async function authSubmit(e:FormEvent){
-    e.preventDefault();setAuthBusy(true);setAuthError('');
+    e.preventDefault();primeStartupAudio();setAuthBusy(true);setAuthError('');
     const result=register
       ?await supabase.auth.signUp({email,password,options:{data:{display_name:display.trim()||email.split('@')[0]}}})
       :await supabase.auth.signInWithPassword({email,password});
     if(result.error)setAuthError(result.error.message);
     else if(register&&!result.data.session)setAuthError('Проверьте почту и подтвердите регистрацию.');
+    else if(result.data.session)playStartupSound();
     setAuthBusy(false);
   }
   const visibleChats=useMemo(()=>chats.filter(c=>{
@@ -238,7 +289,7 @@ export default function App(){
     <button className="link" onClick={()=>{setRegister(!register);setAuthError('');}}>{register?'Уже есть аккаунт? Войти':'Нет аккаунта? Зарегистрироваться'}</button>
   </section></main>;
 
-  return <main className={`app ${dark?'dark':'light'}`}>
+  return <main className={`app ${dark?'dark':'light'} ${startupIntro?'intro-active':''}`}>
     <aside className={`sidebar ${mobileChat?'hide-mobile':''}`}>
       <header className="side-head"><div className="brand compact"><div className="logo">N</div><div><b>NEXO</b><small>MESSENGER 1.3</small></div></div>
         <button className="icon-btn" title="Новый чат" onClick={()=>{setShowPeople(true);setShowGroup(false);setQuery('');setPeople([]);}}><Plus/></button></header>
@@ -290,8 +341,8 @@ export default function App(){
       <header><div><h2>Новая группа</h2><p>Добавьте участников и задайте название.</p></div><button type="button" className="icon-btn" onClick={()=>setShowGroup(false)}><X/></button></header>
       <label>Название группы<input required maxLength={60} value={groupTitle} onChange={e=>setGroupTitle(e.target.value)} placeholder="Например, Команда проекта"/></label>
       <label>Найти участников<input value={query} onChange={e=>void searchPeople(e.target.value)} placeholder="Введите имя или @username"/></label>
-      <div className="member-picker">{people.map(p=><label className="member-choice" key={p.id}><input type="checkbox" checked={selected.includes(p.id)} onChange={e=>setSelected(prev=>e.target.checked?[...prev,p.id]:prev.filter(x=>x!==p.id))}/><Avatar profile={p}/><span><b>{p.display_name||p.username}</b><small>@{p.username||'—'}</small></span></label>)}</div>
-      <div className="modal-actions"><span>{selected.length} выбрано</span><button className="primary" disabled={!groupTitle.trim()||selected.length<2}>Создать группу</button></div>
+      <div className="member-picker">{people.map(p=><label className="member-choice" key={p.id}><input type="checkbox" checked={selected.includes(p.id)} disabled={selected.length>=49&&!selected.includes(p.id)} onChange={e=>setSelected(prev=>e.target.checked?[...prev,p.id]:prev.filter(x=>x!==p.id))}/><Avatar profile={p}/><span><b>{p.display_name||p.username}</b><small>@{p.username||'—'}</small></span></label>)}</div>
+      <div className="modal-actions"><span>{selected.length}/49 приглашено · вы будете владельцем</span><button className="primary" disabled={!groupTitle.trim()||selected.length<1||creatingGroup}>{creatingGroup?<LoaderCircle className="spin"/>:'Создать группу'}</button></div>
     </form></div>}
 
     {showProfile&&<div className="modal-backdrop"><form className="modal profile-modal" onSubmit={saveProfile}>
@@ -302,6 +353,7 @@ export default function App(){
       <label>О себе<textarea maxLength={160} value={profileAbout} onChange={e=>setProfileAbout(e.target.value)} placeholder="Коротко о себе"/></label>
       <div className="modal-actions"><span>@{profileUsername.replace(/^@/,'')}</span><button className="primary" disabled={savingProfile}>{savingProfile?<LoaderCircle className="spin"/>:'Сохранить'}</button></div>
     </form></div>}
+    {startupIntro&&<div className="startup-intro" aria-hidden="true"><div className="intro-orbit intro-orbit-a"/><div className="intro-orbit intro-orbit-b"/><div className="intro-orb">N</div><div className="intro-wordmark">NEXO</div></div>}
     {error&&<button className="toast" onClick={()=>setError('')}>{error}<X/></button>}
   </main>;
 }
