@@ -307,7 +307,7 @@ export default function App(){
       </div>:<><div className="search-box chat-search"><Search/><input placeholder="Поиск по чатам" value={query} onChange={e=>setQuery(e.target.value)}/><button onClick={()=>setQuery('')}><X/></button></div>
         <div className="chat-list">{visibleChats.map(c=><button className={`chat-item ${active?.id===c.id?'selected':''}`} key={c.id} onClick={()=>void openChat(c)}>
           {c.kind==='group'?<div className="group-avatar"><Users/></div>:<Avatar profile={c.peer}/>}
-          <span className="chat-info"><b>{c.kind==='group'?c.title:(c.peer?.display_name||c.peer?.username||'Диалог')}</b><small>{c.last?.body|| (c.last?.encrypted_payload?'🔒 Зашифрованное сообщение':c.kind==='group'?'Групповой чат':'Начните общение')}</small></span>
+          <span className="chat-info"><b>{c.kind==='group'?c.title:(c.peer?.display_name||c.peer?.username||'Диалог')}</b><small>{c.last?.body|| (c.last?.encrypted_payload?'Зашифрованное сообщение':c.kind==='group'?'Групповой чат':'Начните общение')}</small></span>
           <em>{c.kind==='group'?'ГРУППА':''}</em>
         </button>)}
         {!visibleChats.length&&!loading&&<div className="empty-list"><MessageCircle/><b>Пока тихо</b><p>Создайте первый диалог или группу.</p><button className="primary" onClick={()=>setShowPeople(true)}>Новый чат</button></div>}
@@ -354,6 +354,7 @@ export default function App(){
       <div className="modal-actions"><span>@{profileUsername.replace(/^@/,'')}</span><button className="primary" disabled={savingProfile}>{savingProfile?<LoaderCircle className="spin"/>:'Сохранить'}</button></div>
     </form></div>}
     {startupIntro&&<div className="startup-intro" aria-hidden="true"><div className="intro-orbit intro-orbit-a"/><div className="intro-orbit intro-orbit-b"/><div className="intro-orb">N</div><div className="intro-wordmark">NEXO</div></div>}
-    {error&&<button className="toast" onClick={()=>setError('')}>{error}<X/></button>}
+    {error&&<button className="toast" role="alert" onClick={()=>setError('')} aria-label={`${error} Закрыть уведомление`}>{error}<X aria-hidden="true"/></button>}
   </main>;
 }
+
