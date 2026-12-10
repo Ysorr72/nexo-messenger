@@ -5,7 +5,7 @@ React + Vite + Supabase мессенджер. Интерфейс обновлё�
 ## Установка
 
 1. `npm install`
-2. Скопируйте `.env.example` в `.env` и задайте `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` и публичный `VITE_VAPID_PUBLIC_KEY`.
+2. Создайте `.env` и задайте `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` и публичный `VITE_VAPID_PUBLIC_KEY`.
 3. Примените все миграции из `supabase/migrations/` в SQL Editor Supabase. `202612100001_nexo_create_group.sql` включает создание групп, `202612110001_nexo_voice_push.sql` — приватное хранилище голосовых, push-подписки и публикацию таблиц для Realtime.
 4. Запустите `npm run dev`. Для production: `npm run build`; каталог публикации Cloudflare Pages — `dist`.
 
@@ -33,6 +33,7 @@ React + Vite + Supabase мессенджер. Интерфейс обновлё�
 
 - Настройте `.env` до запуска мессенджера.
 - Новые участники должны хотя бы раз войти, чтобы зарегистрировать устройство E2EE.
-- При ошибке создания группы проверьте, что SQL RPC миграции применена именно в проекте Supabase, используемом Cloudflare Pages.\n- Для фонового push обязательны применённая миграция, `VITE_VAPID_PUBLIC_KEY` в Cloudflare Pages и задеплоенная Edge Function с `VAPID_PRIVATE_JWK`.\n- Голосовые файлы зашифрованы перед загрузкой; bucket остаётся закрытым и доступен участникам беседы через RLS.
+- При ошибке создания группы проверьте, что SQL RPC миграции применена именно в проекте Supabase, используемом Cloudflare Pages.
+- Для фонового push обязательны применённая миграция, `VITE_VAPID_PUBLIC_KEY` в Cloudflare Pages и задеплоенная Edge Function с `VAPID_PRIVATE_JWK`.\n- Голосовые файлы зашифрованы перед загрузкой; bucket остаётся закрытым и доступен участникам беседы через RLS.
 - Реальные VAPID секреты и ключи Supabase в архив не включены.
 
