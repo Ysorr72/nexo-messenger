@@ -63,7 +63,7 @@ function VoiceNote({voice,conversationId,messageId}:{voice:VoicePayload;conversa
   return <div className="voice-note">
     {voice.audio?<audio controls preload="none" src={`data:${voice.mimeType};base64,${voice.audio}`} aria-label="Голосовое сообщение"/>:
       audioUrl?<audio controls preload="none" src={audioUrl} aria-label="Голосовое сообщение"/>:
-      <button type="button" className="voice-load" onClick={()=>void loadAudio()} disabled={loading}>{loading?<LoaderCircle className="spin"/>:<Mic/>}{loading?'Расшифровка файла…':loadError?'Повторить загрузку':`Прослушать · 0:${String(voice.duration||0).padStart(2,'0')}`}</button>}
+      <button type="button" className="voice-load" onClick={()=>void loadAudio()} disabled={loading}>{loading?<LoaderCircle className="spin"/>:<Mic/>}{loading?'Загрузка и расшифровка…':loadError?'Повторить загрузку':`Прослушать · 0:${String(voice.duration||0).padStart(2,'0')}`}</button>}
     {voice.transcript&&<p>{voice.transcript}</p>}
     {loadError&&<small role="status">{loadError}</small>}
     <small>Голосовое · E2EE · расшифровка браузером</small>
