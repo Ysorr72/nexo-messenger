@@ -35,7 +35,7 @@ export default function App(){
   const [profileName,setProfileName]=useState(''),[profileUsername,setProfileUsername]=useState(''),[profileAbout,setProfileAbout]=useState('');
   const [avatarFile,setAvatarFile]=useState<File|null>(null),[savingProfile,setSavingProfile]=useState(false);
   const [loading,setLoading]=useState(false),[sending,setSending]=useState(false),[mobileChat,setMobileChat]=useState(false);
-  const [dark,setDark]=useState(true),[error,setError]=useState(''),[pushEnabled,setPushEnabled]=useState(false),[pushBusy,setPushBusy]=useState(false);
+  const [dark,setDark]=useState(false),[error,setError]=useState(''),[pushEnabled,setPushEnabled]=useState(false),[pushBusy,setPushBusy]=useState(false);
   const bottom=useRef<HTMLDivElement>(null),input=useRef<HTMLInputElement>(null);
 
   useEffect(()=>{
@@ -48,36 +48,18 @@ export default function App(){
     else{setMe(null);setDevice(null);setChats([]);setActive(null);setMessages([]);}
   },[session?.user.id]);
   async function bootstrap(){
-    const u = session.user;
-const fallback = (u.email || 'user').split('@')[0];
-
-const { data: existing, error: profileReadError } =
-  await supabase.from('nexo_profiles')
-    .select('*')
-    .eq('id', u.id)
-    .maybeSingle();
-
-if (profileReadError) throw new Error(profileReadError.message);
-
-let profile = existing;
-
-if (!profile) {
-  const { data: created, error: createError } =
-    await supabase.from('nexo_profiles')
-      .insert({
-        id: u.id,
-        display_name: (u.user_metadata?.display_name as string) || fallback,
-        username: (u.user_metadata?.username as string) || null
-      })
-      .select('*')
-      .single();
-
-  if (createError) throw new Error(createError.message);
-  profile = created;
-}
-
-setMe(profile as Profile | null);
-await loadChats();
+    if(!session?.user)return;
+    try{
+      const local=await ensureLocalDevice(session.user.id);setDevice(local);
+      const u=session.user, fallback=(u.email||'user').split('@')[0];
+      await supabase.from('nexo_profiles').upsert({
+        id:u.id,display_name:(u.user_metadata?.display_name as string)||fallback,
+        username:(u.user_metadata?.username as string)||null
+      },{onConflict:'id'});
+      const {data}=await supabase.from('nexo_profiles').select('*').eq('id',u.id).maybeSingle();
+      setMe(data as Profile|null);await loadChats();
+    }catch(e){setError(err(e));}
+  }
   async function loadChats(){
     if(!session?.user)return;setLoading(true);
     const {data:members,error:mErr}=await supabase.from('nexo_members').select('conversation_id').eq('user_id',session.user.id);
@@ -159,13 +141,7 @@ await loadChats();
       if(e2)throw new Error(e2.message);
       setMessages(prev=>prev.some(m=>m.id===data.id)?prev:[...prev,{...(data as Msg),displayBody:plain,isEncrypted:true,profile:me||undefined}]);
       await supabase.from('nexo_conversations').update({updated_at:new Date().toISOString()}).eq('id',active.id);
-      const {error:pushError}=await supabase.functions.invoke(
-  'nexo-push',
-  {body:{message_id:data.id}}
-);
-if(pushError) {
-  setError('Сообщение отправлено, но уведомление не отправлено: '+pushError.message);
-}
+      void supabase.functions.invoke('nexo-push',{body:{message_id:data.id}});
       void loadChats();
     }catch(ex){setDraft(plain);setError(err(ex));}
     finally{setSending(false);input.current?.focus();}
@@ -248,7 +224,7 @@ if(pushError) {
     const title=c.kind==='group'?c.title:(c.peer?.display_name||c.peer?.username||'');
     return !query||`${title} ${c.peer?.username||''}`.toLowerCase().includes(query.toLowerCase());
   }),[chats,query]);
-  if(checking)return <div className="splash"><div className="logo">N</div><b>NEXO</b><LoaderCircle className="spin"/></div>;
+  if(checking)return <div className="splash"><div className="splash-orb"><i/><i/></div><b>NEXO</b><small>СВЯЗЬ В ДВИЖЕНИИ</small></div>;
   if(!session)return <main className="auth-page"><section className="auth-card">
     <div className="brand"><div className="logo">N</div><div><b>NEXO</b><small>КОМАНДА. СВЯЗЬ. ВОЗМОЖНОСТИ.</small></div></div>
     <h1>{register?'Создать аккаунт':'С возвращением'}</h1><p className="muted">{register?'Присоединяйтесь к NEXO.':'Войдите, чтобы продолжить общение.'}</p>
