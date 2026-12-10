@@ -37,7 +37,7 @@ export default function App(){
   const [profileName,setProfileName]=useState(''),[profileUsername,setProfileUsername]=useState(''),[profileAbout,setProfileAbout]=useState('');
   const [avatarFile,setAvatarFile]=useState<File|null>(null),[savingProfile,setSavingProfile]=useState(false);
   const [loading,setLoading]=useState(false),[sending,setSending]=useState(false),[mobileChat,setMobileChat]=useState(false);
-  const [dark,setDark]=useState(false),[error,setError]=useState(''),[pushEnabled,setPushEnabled]=useState(false),[pushBusy,setPushBusy]=useState(false);
+  const [dark,setDark]=useState(true),[error,setError]=useState(''),[pushEnabled,setPushEnabled]=useState(false),[pushBusy,setPushBusy]=useState(false);
   const bottom=useRef<HTMLDivElement>(null),input=useRef<HTMLInputElement>(null),audioContext=useRef<AudioContext|null>(null);
 
   function primeStartupAudio(){
@@ -277,7 +277,7 @@ export default function App(){
   }),[chats,query]);
   if(checking)return <div className="splash"><div className="splash-orb"><i/><i/></div><b>NEXO</b><small>СВЯЗЬ В ДВИЖЕНИИ</small></div>;
   if(!session)return <main className="auth-page"><section className="auth-card">
-    <div className="brand"><div className="logo">N</div><div><b>NEXO</b><small>КОМАНДА. СВЯЗЬ. ВОЗМОЖНОСТИ.</small></div></div>
+    <div className="brand"><div className="logo">N</div><div><b>NEXO</b><small>ЛИЧНЫЕ ДИАЛОГИ · ЗАЩИЩЁННАЯ СВЯЗЬ</small></div></div>
     <h1>{register?'Создать аккаунт':'С возвращением'}</h1><p className="muted">{register?'Присоединяйтесь к NEXO.':'Войдите, чтобы продолжить общение.'}</p>
     <form className="form" onSubmit={authSubmit}>
       {register&&<label>Имя<input value={display} onChange={e=>setDisplay(e.target.value)} placeholder="Как вас называть"/></label>}
@@ -294,8 +294,8 @@ export default function App(){
       <header className="side-head"><div className="brand compact"><div className="logo">N</div><div><b>NEXO</b><small>MESSENGER 1.3</small></div></div>
         <button className="icon-btn" title="Новый чат" onClick={()=>{setShowPeople(true);setShowGroup(false);setQuery('');setPeople([]);}}><Plus/></button></header>
       <div className="me-row"><button className="profile-button" onClick={openProfile}><Avatar profile={me}/><span><b>{me?.display_name||'Пользователь'}</b><small>@{me?.username||'настроить профиль'}</small></span><Pencil size={14}/></button>
-        <button className="icon-btn small-btn" onClick={()=>void togglePush()} disabled={pushBusy||!pushSupported()} title="Push">{pushBusy?<LoaderCircle className="spin"/>:pushEnabled?<Bell/>:<BellOff/>}</button>
-        <button className="icon-btn small-btn" onClick={()=>setDark(!dark)} title="Тема">{dark?<Sun/>:<Moon/>}</button>
+        <button className="icon-btn small-btn" onClick={()=>void togglePush()} disabled={pushBusy||!pushSupported()} title={pushEnabled?'Выключить уведомления':'Включить уведомления'} aria-label={pushEnabled?'Выключить уведомления':'Включить уведомления'}>{pushBusy?<LoaderCircle className="spin"/>:pushEnabled?<Bell/>:<BellOff/>}</button>
+        <button className="icon-btn small-btn" onClick={()=>setDark(!dark)} title={dark?'Светлая тема':'Тёмная тема'} aria-label={dark?'Светлая тема':'Тёмная тема'}>{dark?<Sun/>:<Moon/>}</button>
         <button className="icon-btn small-btn" onClick={()=>supabase.auth.signOut()} title="Выйти"><LogOut/></button>
       </div>
       <div className="section-title">{showPeople?'НОВЫЙ ДИАЛОГ':'СООБЩЕНИЯ'}</div>
@@ -333,7 +333,7 @@ export default function App(){
       <form className="composer" onSubmit={send}><input ref={input} value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Написать сообщение…"/>
         <button className="send-btn" disabled={!draft.trim()||sending||!device}>{sending?<LoaderCircle className="spin"/>:<Send/>}</button></form>
       </>:<div className="welcome"><div className="welcome-art"><div className="welcome-logo">N</div><span/></div>
-        <h1>Всё важное —<br/><strong>в одном месте.</strong></h1><p>Выберите диалог или найдите человека,<br/>чтобы начать общение в NEXO.</p>
+        <h1>Связь.<br/><strong>На орбите.</strong></h1><p>Личные диалоги и команды —<br/>в защищённом пространстве NEXO.</p>
         <button className="primary" onClick={()=>setShowPeople(true)}><Plus/> Новый диалог</button><small>КОМАНДА. СВЯЗЬ. ВОЗМОЖНОСТИ.</small></div>}
     </section>
 
