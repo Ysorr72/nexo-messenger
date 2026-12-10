@@ -417,7 +417,7 @@ export default function App(){
         <div ref={bottom}/></div>
       <form className="composer" onSubmit={send}>
         <button type="button" className={`voice-btn ${voiceRecording?'recording':''}`} onClick={()=>voiceRecording?stopVoiceRecording():void startVoiceRecording()}
-          disabled={!device||sending} aria-label={voiceRecording?'Завершить запись':'Записать голосовое сообщение'} title={voiceRecording?'Завершить запись':'Голосовое · до 15 секунд'}>
+          disabled={!device||sending} aria-label={voiceRecording?'Завершить запись':'Записать голосовое сообщение'} title={voiceRecording?'Завершить запись':'Голосовое · расшифровка через браузер · до 15 секунд'}>
           {voiceRecording?<Square/>:<Mic/>}
         </button>
         {voiceRecording&&<span className="voice-timer" aria-live="polite">00:{String(voiceSeconds).padStart(2,'0')}</span>}
