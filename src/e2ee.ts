@@ -60,6 +60,20 @@ const fromBase64 = (value: string): Uint8Array => Uint8Array.from(atob(value), c
 const randomBytes = (length: number) => crypto.getRandomValues(new Uint8Array(length));
 const parseJson = <T,>(value: string): T => JSON.parse(value) as T;
 
+export async function encryptVoiceBlob(blob:Blob,aadText:string):Promise<{ciphertext:Blob;key:string;iv:string}> {
+  const keyBytes=randomBytes(32),ivBytes=randomBytes(12);
+  const key=await crypto.subtle.importKey('raw',keyBytes,{name:'AES-GCM'},false,['encrypt']);
+  const ciphertext=await crypto.subtle.encrypt({name:'AES-GCM',iv:ivBytes,additionalData:encoder.encode(aadText),tagLength:128},key,await blob.arrayBuffer());
+  return {ciphertext:new Blob([ciphertext],{type:'application/octet-stream'}),key:toBase64(keyBytes),iv:toBase64(ivBytes)};
+}
+export async function decryptVoiceBlob(blob:Blob,keyValue:string,ivValue:string,mimeType:string,aadText:string):Promise<Blob> {
+  const keyBytes=fromBase64(keyValue),ivBytes=fromBase64(ivValue);
+  if(keyBytes.length!==32||ivBytes.length!==12)throw new Error('Некорректный ключ голосового сообщения.');
+  const key=await crypto.subtle.importKey('raw',keyBytes,{name:'AES-GCM'},false,['decrypt']);
+  const plaintext=await crypto.subtle.decrypt({name:'AES-GCM',iv:ivBytes,additionalData:encoder.encode(aadText),tagLength:128},key,await blob.arrayBuffer());
+  return new Blob([plaintext],{type:mimeType});
+}
+
 export async function ensureLocalDevice(userId: string): Promise<LocalDevice> {
   if (!globalThis.crypto?.subtle || !globalThis.indexedDB)
     throw new Error('Для шифрования нужен современный браузер и HTTPS.');
