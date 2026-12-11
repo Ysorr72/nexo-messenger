@@ -423,6 +423,13 @@ export default function App(){
   </section></main>;
 
   return <main className={`app ${dark?'dark':'light'} ${startupIntro?'intro-active':''}`}>
+    <aside className={"nav-rail" + (mobileChat ? " hide-mobile" : "")} aria-label="Основная навигация">
+      <div className="rail-brand" aria-label="NEXO"><div className="logo">N</div></div>
+      <button className={"rail-action" + (!showPeople ? " active" : "")} aria-label="Сообщения" title="Сообщения" onClick={()=>{setShowPeople(false);setShowGroup(false);}}><MessageCircle/></button>
+      <button className={"rail-action" + (showPeople ? " active" : "")} aria-label="Новый диалог" title="Новый диалог" onClick={()=>{setShowPeople(true);setShowGroup(false);setQuery('');setPeople([]);}}><UserPlus/></button>
+      <div className="rail-spacer"/>
+      <button className="rail-profile" aria-label="Мой профиль" title="Мой профиль" onClick={openProfile}><Avatar profile={me} size="small"/></button>
+    </aside>
     <aside className={`sidebar ${mobileChat?'hide-mobile':''}`}>
       <header className="side-head"><div className="brand compact"><div className="logo">N</div><div><b>NEXO</b><small>MESSENGER 1.3</small></div></div>
         <button className="icon-btn" title="Новый чат" onClick={()=>{setShowPeople(true);setShowGroup(false);setQuery('');setPeople([]);}}><Plus/></button></header>
