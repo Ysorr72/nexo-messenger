@@ -73,7 +73,7 @@ function VoiceNote({voice,conversationId,messageId}:{voice:VoicePayload;conversa
 export default function App(){
   const [session,setSession]=useState<Session|null>(null),[checking,setChecking]=useState(true);
   const [startupIntro,setStartupIntro]=useState(false);
-  const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[display,setDisplay]=useState('');
+  const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[display,setDisplay]=useState(''),[signupUsername,setSignupUsername]=useState('');
   const [register,setRegister]=useState(false),[authBusy,setAuthBusy]=useState(false),[authError,setAuthError]=useState('');
   const [me,setMe]=useState<Profile|null>(null),[device,setDevice]=useState<LocalDevice|null>(null);
   const [chats,setChats]=useState<Chat[]>([]),[active,setActive]=useState<Chat|null>(null),[messages,setMessages]=useState<Msg[]>([]);
@@ -82,7 +82,7 @@ export default function App(){
   const [creatingGroup,setCreatingGroup]=useState(false);
   const [showPeople,setShowPeople]=useState(false),[showGroup,setShowGroup]=useState(false),[showProfile,setShowProfile]=useState(false);
   const [profileName,setProfileName]=useState(''),[profileUsername,setProfileUsername]=useState(''),[profileAbout,setProfileAbout]=useState('');
-  const [avatarFile,setAvatarFile]=useState<File|null>(null),[savingProfile,setSavingProfile]=useState(false);
+  const [avatarFile,setAvatarFile]=useState<File|null>(null),[savingProfile,setSavingProfile]=useState(false),[profileNotice,setProfileNotice]=useState('');
   const [loading,setLoading]=useState(false),[sending,setSending]=useState(false),[mobileChat,setMobileChat]=useState(false);
   const [dark,setDark]=useState(true),[error,setError]=useState(''),[pushEnabled,setPushEnabled]=useState(false),[pushBusy,setPushBusy]=useState(false);
   const [voiceRecording,setVoiceRecording]=useState(false),[voiceSeconds,setVoiceSeconds]=useState(0),[voiceTranscript,setVoiceTranscript]=useState('');
@@ -135,7 +135,7 @@ export default function App(){
     try{
       const local=await ensureLocalDevice(session.user.id);setDevice(local);
       const u=session.user, fallback=(u.email||'user').split('@')[0];
-      const {data:existingProfile,error:profileLookupError}=await supabase.from('nexo_profiles').select('id').eq('id',u.id).maybeSingle();
+      const {data:existingProfile,error:profileLookupError}=await supabase.from('nexo_profiles').select('id,username,display_name').eq('id',u.id).maybeSingle();
       if(profileLookupError)throw new Error(profileLookupError.message);
       if(!existingProfile){
         const {error:insertError}=await supabase.from('nexo_profiles').insert({
@@ -147,6 +147,14 @@ export default function App(){
           const {data:createdByAnotherTab,error:verifyError}=await supabase.from('nexo_profiles').select('id').eq('id',u.id).maybeSingle();
           if(verifyError)throw new Error(verifyError.message);
           if(!createdByAnotherTab)throw new Error('Этот никнейм уже занят. Выберите другой в настройках профиля.');
+        }
+      }else{
+        const profilePatch:{username?:string;display_name?:string}={};
+        if(!existingProfile.username&&typeof u.user_metadata?.username==='string')profilePatch.username=u.user_metadata.username;
+        if(!existingProfile.display_name&&typeof u.user_metadata?.display_name==='string')profilePatch.display_name=u.user_metadata.display_name;
+        if(Object.keys(profilePatch).length){
+          const {error:syncError}=await supabase.from('nexo_profiles').update(profilePatch).eq('id',u.id);
+          if(syncError)throw new Error(syncError.message);
         }
       }
       const {data,error:profileError}=await supabase.from('nexo_profiles').select('*').eq('id',u.id).maybeSingle();
@@ -262,8 +270,11 @@ export default function App(){
     try{
       const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,channelCount:1}});
       streamRef.current=stream;voiceChunks.current=[];voiceTranscriptRef.current='';setVoiceTranscript('');setVoiceSeconds(0);
-      const mimeType=['audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/mp4'].find(type=>MediaRecorder.isTypeSupported(type));
-      const recorder=new MediaRecorder(stream,{...(mimeType?{mimeType}:{}),audioBitsPerSecond:24000});recorderRef.current=recorder;
+      const mimeTypes=['audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/mp4'].filter(type=>{try{return MediaRecorder.isTypeSupported(type);}catch{return false;}});
+      let recorder:MediaRecorder|null=null,lastRecorderError:unknown=null;
+      for(const mimeType of [...mimeTypes,'']){try{recorder=mimeType?new MediaRecorder(stream,{mimeType,audioBitsPerSecond:24000}):new MediaRecorder(stream);break;}catch(ex){lastRecorderError=ex;}}
+      if(!recorder)throw new Error(`Браузер не смог создать запись. Обновите браузер и попробуйте снова. ${lastRecorderError?err(lastRecorderError):''}`);
+      recorderRef.current=recorder;
       recorder.ondataavailable=event=>{if(event.data.size)voiceChunks.current.push(event.data);};
       recorder.onstop=()=>{
         const blob=new Blob(voiceChunks.current,{type:recorder.mimeType||'audio/webm'});
@@ -361,7 +372,7 @@ export default function App(){
     finally{setCreatingGroup(false);}
   }
   function openProfile(){
-    setProfileName(me?.display_name||'');setProfileUsername(me?.username||'');
+    setProfileNotice('');setError('');setProfileName(me?.display_name||'');setProfileUsername(me?.username||'');
     setProfileAbout(me?.about||'');setAvatarFile(null);setShowProfile(true);
   }
   async function saveProfile(e:FormEvent){
@@ -383,8 +394,9 @@ export default function App(){
       const {data,error:e2}=await supabase.from('nexo_profiles').update({
         display_name:profileName.trim(),username,about:profileAbout.trim(),avatar_url
       }).eq('id',session.user.id).select('*').single();
-      if(e2)throw new Error(e2.message);
-      setMe(data as Profile);setShowProfile(false);await loadChats();
+      if(e2){if(e2.code==='23505')throw new Error('Этот никнейм уже занят. Выберите другой.');throw new Error(e2.message);}
+      if(!data)throw new Error('Профиль не вернул сохранённые данные. Попробуйте ещё раз.');
+      setMe(data as Profile);setShowProfile(false);setProfileNotice('Профиль сохранён');setError('');await loadChats();
     }catch(ex){setError(err(ex));}
     finally{setSavingProfile(false);}
   }
@@ -396,8 +408,10 @@ export default function App(){
   }
   async function authSubmit(e:FormEvent){
     e.preventDefault();primeStartupAudio();setAuthBusy(true);setAuthError('');
+    const username=signupUsername.trim().replace(/^@/,'').toLowerCase();
+    if(register&&!/^[a-z0-9_]{3,24}$/.test(username)){setAuthError('Никнейм: 3–24 символа, латиница, цифры и _.');setAuthBusy(false);return;}
     const result=register
-      ?await supabase.auth.signUp({email,password,options:{data:{display_name:display.trim()||email.split('@')[0]}}})
+      ?await supabase.auth.signUp({email,password,options:{data:{display_name:display.trim()||email.split('@')[0],username}}})
       :await supabase.auth.signInWithPassword({email,password});
     if(result.error)setAuthError(result.error.message);
     else if(register&&!result.data.session)setAuthError('Проверьте почту и подтвердите регистрацию.');
@@ -413,7 +427,7 @@ export default function App(){
     <div className="brand"><div className="logo">N</div><div><b>NEXO</b><small>ЛИЧНЫЕ ДИАЛОГИ · ЗАЩИЩЁННАЯ СВЯЗЬ</small></div></div>
     <h1>{register?'Создать аккаунт':'С возвращением'}</h1><p className="muted">{register?'Присоединяйтесь к NEXO.':'Войдите, чтобы продолжить общение.'}</p>
     <form className="form" onSubmit={authSubmit}>
-      {register&&<label>Имя<input value={display} onChange={e=>setDisplay(e.target.value)} placeholder="Как вас называть"/></label>}
+      {register&&<><label>Имя<input value={display} onChange={e=>setDisplay(e.target.value)} placeholder="Как вас называть" autoComplete="name"/></label><label>Никнейм<input required minLength={3} maxLength={24} value={signupUsername} onChange={e=>setSignupUsername(e.target.value)} placeholder="username" autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false}/><small>3–24 символа: латиница, цифры, подчёркивание.</small></label></>}
       <label>Электронная почта<input type="email" required value={email} onChange={e=>setEmail(e.target.value)} autoComplete="email"/></label>
       <label>Пароль<input type="password" required minLength={6} value={password} onChange={e=>setPassword(e.target.value)} autoComplete={register?'new-password':'current-password'}/></label>
       {authError&&<div className="notice">{authError}</div>}
@@ -497,12 +511,13 @@ export default function App(){
       <header><div><h2>Мой профиль</h2><p>Информация, которую увидят другие участники.</p></div><button type="button" className="icon-btn" onClick={()=>setShowProfile(false)}><X/></button></header>
       <div className="avatar-edit"><Avatar profile={me}/><label className="file-pick"><ImagePlus/> Загрузить аватар<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>setAvatarFile(e.target.files?.[0]||null)}/></label>{avatarFile&&<small>{avatarFile.name}</small>}</div>
       <label>Отображаемое имя<input required maxLength={60} value={profileName} onChange={e=>setProfileName(e.target.value)}/></label>
-      <label>Никнейм<input required maxLength={24} value={profileUsername} onChange={e=>setProfileUsername(e.target.value)} placeholder="username"/><small>3–24 символа: латиница, цифры, подчёркивание.</small></label>
+      <label>Никнейм<input required minLength={3} maxLength={24} value={profileUsername} onChange={e=>setProfileUsername(e.target.value)} placeholder="username" autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false}/><small>3–24 символа: латиница, цифры, подчёркивание.</small></label>
       <label>О себе<textarea maxLength={160} value={profileAbout} onChange={e=>setProfileAbout(e.target.value)} placeholder="Коротко о себе"/></label>
       <div className="modal-actions"><span>@{profileUsername.replace(/^@/,'')}</span><button className="primary" disabled={savingProfile}>{savingProfile?<LoaderCircle className="spin"/>:'Сохранить'}</button></div>
     </form></div>}
     {startupIntro&&<div className="startup-intro" aria-hidden="true"><div className="intro-orbit intro-orbit-a"/><div className="intro-orbit intro-orbit-b"/><div className="intro-orb">N</div><div className="intro-wordmark">NEXO</div></div>}
     {error&&<button className="toast" role="alert" onClick={()=>setError('')} aria-label={`${error} Закрыть уведомление`}>{error}<X aria-hidden="true"/></button>}
+    {profileNotice&&<button className="toast success-toast" role="status" onClick={()=>setProfileNotice('')} aria-label={`${profileNotice} Закрыть уведомление`}>{profileNotice}<X aria-hidden="true"/></button>}
   </main>;
 }
 
