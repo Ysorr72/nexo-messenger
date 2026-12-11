@@ -277,3 +277,7 @@ html,body,#root{background:#111213;color:#f0eee9}
 @media(max-width:760px){.app{display:block;min-height:100dvh;padding:0;gap:0}.nav-rail{display:none}.sidebar,.conversation{border-radius:0}.conversation-head{height:64px;padding-inline:12px}.messages{padding:17px 12px max(24px,env(safe-area-inset-bottom))}.composer{margin:0 max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))}.welcome-art{opacity:.55}.modal{border-radius:16px 16px 8px 8px}}
 @media(max-width:390px){.side-head{padding-inline:12px}.me-row{gap:3px;padding-inline:8px}.small-btn{min-width:36px;width:36px}.section-title{padding-inline:14px}.chat-list,.people-list{padding-inline:7px}.welcome-art{right:-6%;opacity:.4}}
 @media(prefers-reduced-motion:reduce){.rail-action,.rail-profile{transition:none}}
+
+/* Mobile profile saving and feedback */
+.success-toast{border-color:#8aa47780;background:#202a20;color:#d9edca}
+@media(max-width:760px){.profile-modal{max-height:calc(100dvh - max(12px,env(safe-area-inset-top)) - max(12px,env(safe-area-inset-bottom)));padding:18px 16px}.profile-modal .modal-actions{position:sticky;bottom:-18px;margin:0 -16px -18px;padding:12px 16px max(12px,env(safe-area-inset-bottom));background:var(--panel,#191a1b);border-top:1px solid var(--rule,rgba(240,238,233,.12));z-index:1}.toast{right:12px;bottom:max(12px,env(safe-area-inset-bottom));max-width:calc(100vw - 24px)}}
